@@ -7139,7 +7139,7 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
     const p = state.player;
     if (p.status && STATUS_DEFS[p.status]) {
       const sd = STATUS_DEFS[p.status];
-      el.textContent = `${sd.name} (${p.statusSteps}歩)`;
+      el.textContent = `${sd.name} (残${p.statusSteps})`;
       el.style.color = sd.color;
       el.style.borderColor = sd.border;
       el.style.background = sd.bg;
@@ -7153,6 +7153,14 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
   function clearPlayerStatus() {
     state.player.status = null;
     state.player.statusSteps = 0;
+  }
+
+  // バッドステータスの残数を1減らす（歩行1歩・戦闘1ターン共通）。解消したら true
+  function tickPlayerStatus() {
+    state.player.statusSteps = Math.max(0, (state.player.statusSteps || 0) - 1);
+    if (state.player.statusSteps > 0) return false;
+    clearPlayerStatus();
+    return true;
   }
 
   function inflictRandomStatus() {
@@ -9989,9 +9997,7 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
         const pDmg = Math.max(1, Math.floor(st.maxHp * 0.04));
         state.player.hp = Math.max(1, state.player.hp - pDmg);
       }
-      state.player.statusSteps = Math.max(0, state.player.statusSteps - 1);
-      if (state.player.statusSteps <= 0) {
-        clearPlayerStatus();
+      if (tickPlayerStatus()) {
         sound.seHeal();
         addLog(`迷宮を歩き続け、【${sd.name}】状態が自然解消した！`, 'heal');
       }
@@ -11086,7 +11092,7 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
         const isOneMoreTurn = b.oneMoreUsed;
         focusEl.className = isOneMoreTurn ? 'onemore' : '';
         const stTag = actor.status && STATUS_DEFS[actor.status]
-          ? `<span style="color:${STATUS_DEFS[actor.status].color};font-size:9.5px;font-weight:800">[${STATUS_DEFS[actor.status].name}]</span>`
+          ? `<span style="color:${STATUS_DEFS[actor.status].color};font-size:9.5px;font-weight:800">[${STATUS_DEFS[actor.status].name}${actor.isHero ? state.player.statusSteps : ''}]</span>`
           : '';
         const actorFace = getMemberPortraitUrl(actor);
         const hpPct = Math.max(0, Math.min(100, Math.round((actor.hp / Math.max(1, actor.maxHp)) * 100)));
@@ -11126,7 +11132,7 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
         const isOneMoreTurn = b.oneMoreUsed;
         focusEl.className = isOneMoreTurn ? 'onemore' : '';
         const stTag = actor.status && STATUS_DEFS[actor.status]
-          ? `<span style="color:${STATUS_DEFS[actor.status].color}">[${STATUS_DEFS[actor.status].name}]</span>`
+          ? `<span style="color:${STATUS_DEFS[actor.status].color}">[${STATUS_DEFS[actor.status].name}${actor.isHero ? state.player.statusSteps : ''}]</span>`
           : '';
         const actorFace = getMemberPortraitUrl(actor);
         focusEl.innerHTML = `
@@ -12167,6 +12173,32 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
     }
   }
 
+  // 戦闘1ターン終了時の状態異常処理（敵ターン終了時・勝利時に1回ずつ）
+  async function processTurnEndStatus() {
+    // 毒スリップ（主人公）
+    if (state.player.status === 'poison' && state.player.hp > 1) {
+      const st = getPlayerStats();
+      const pDmg = Math.max(1, Math.floor(st.maxHp * 0.08));
+      state.player.hp = Math.max(1, state.player.hp - pDmg);
+      sound.seEnemyPoison();
+      bMsg.textContent = `毒が ${state.player.profile.name} を蝕む！ ${pDmg} ダメージ！`;
+      updateBattleUI();
+      await wait(520);
+    }
+
+    // 戦闘1ターン経過ごとに主人公のバッドステータス残数を1減らす
+    if (state.player.status && STATUS_DEFS[state.player.status]) {
+      const sd = STATUS_DEFS[state.player.status];
+      if (tickPlayerStatus()) {
+        sound.seHeal();
+        bMsg.textContent = `${state.player.profile.name} の【${sd.name}】状態が自然解消した！`;
+        addLog(`戦闘中に【${sd.name}】状態が自然解消した！`, 'heal');
+        updateBattleUI();
+        await wait(520);
+      }
+    }
+  }
+
   async function checkDefeatedEnemies() {
     const b = state.battle;
     let newlyDefeated = [];
@@ -12208,6 +12240,9 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
       }
       return false;
     }
+
+    // 敵の行動前に勝った場合も、そのターンの分の毒ダメージ・残数減少を行う
+    await processTurnEndStatus();
 
     // 勝利処理（経験値は主人公のみ上昇・敵撃破ゴールドは0G・通常装備ドロップ率30%）
     sound.seVictory();
@@ -12324,6 +12359,10 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
       state.player.baseSp += 4;
       state.player.baseAtk += 3;
       state.player.baseDef += 2;
+      if (state.player.status && STATUS_DEFS[state.player.status]) {
+        lvUpTxt += ` 【${STATUS_DEFS[state.player.status].name}】も回復!`;
+      }
+      clearPlayerStatus();
       const st = getPlayerStats();
       state.player.hp = st.maxHp;
       state.player.sp = st.maxSp;
@@ -12685,16 +12724,7 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
       }
     }
 
-    // 毒スリップ（主人公）
-    if (state.player.status === 'poison' && state.player.hp > 1) {
-      const st = getPlayerStats();
-      const pDmg = Math.max(1, Math.floor(st.maxHp * 0.08));
-      state.player.hp = Math.max(1, state.player.hp - pDmg);
-      sound.seEnemyPoison();
-      bMsg.textContent = `毒が ${state.player.profile.name} を蝕む！ ${pDmg} ダメージ！`;
-      updateBattleUI();
-      await wait(520);
-    }
+    await processTurnEndStatus();
 
     b.actedSet = {};
     b.guardSet = {};
