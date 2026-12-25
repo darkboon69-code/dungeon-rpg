@@ -12363,10 +12363,6 @@ ${hName}はすっかり慣れた手つきで担架から転がり落ちた。` }
         lvUpTxt += ` 【${STATUS_DEFS[state.player.status].name}】も回復!`;
       }
       clearPlayerStatus();
-      if (getActiveDungeonId() === 'd2') {
-        if ((state.coldLevel || 1) > 1) lvUpTxt += ' 【寒さ】も回復!';
-        resetCold();
-      }
       const st = getPlayerStats();
       state.player.hp = st.maxHp;
       state.player.sp = st.maxSp;
